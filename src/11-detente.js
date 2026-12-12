@@ -3240,19 +3240,9 @@
     const defaultGrid = document.getElementById('settingsDefaultGridSize');
     defaultGrid?.addEventListener('input', () => {
       const output = document.getElementById('settingsDefaultGridSizeValue');
-      const label = `${defaultGrid.value} lignes`;
-      if (output) output.textContent = label;
-      const tpl = getDefaultNotebookTemplate();
-      defaultGrid.setAttribute('aria-valuetext', tpl.sizeId === 'infinite' ? `${label} sur une hauteur de référence` : label);
+      if (output) output.textContent = `${defaultGrid.value} px`;
     });
-    defaultGrid?.addEventListener('change', () => {
-      const tpl = getDefaultNotebookTemplate();
-      const paper = getTemplatePaper(tpl.sizeId, tpl.orientation, tpl.paperType, tpl.gridSize);
-      setDefaultPageSettings({ gridSize: getPaperSpacingForLineCount(paper, Number(defaultGrid.value)) });
-    });
-    document.getElementById('settingsSwipePageSource')?.addEventListener('change', (event) => {
-      saveDefaultNotebookTemplatePrefs({ swipePageSource: event.target.value });
-    });
+    defaultGrid?.addEventListener('change', () => setDefaultPageSettings({ gridSize: Number(defaultGrid.value) }));
     document.getElementById('settingsApplyDefaultPage')?.addEventListener('change', (event) => {
       setDefaultPageSettings({ applyToNewPages: event.target.checked });
     });
