@@ -18784,8 +18784,14 @@
   }
 
   let initialDbLoadPromise = null;
+  let newNotebookFolderId = null;
 
-  async function createNotebookProgrammatically(title, paperType = 'grid', coverColor = state.newNotebookCover, templatePageOrOptions = null) {
+  function openNewNotebookCreation() {
+    newNotebookFolderId = state.currentFolderId || null;
+    openNewNotebookModal();
+  }
+
+  async function createNotebookProgrammatically(title, paperType = 'grid', coverColor = state.newNotebookCover, templatePageOrOptions = null, folderId = state.currentFolderId) {
     if (initialDbLoadPromise) {
       try { await initialDbLoadPromise; } catch (_) {}
     }
@@ -18801,7 +18807,7 @@
     const newNb = {
       id: nbId,
       title: cleanTitle,
-      folderId: state.currentFolderId || null,
+      folderId: folderId || null,
       driveTarget: (templatePageOrOptions && templatePageOrOptions.driveTarget)
         ? normalizeNotebookDriveTarget(templatePageOrOptions.driveTarget, cleanTitle)
         : undefined,
@@ -23242,7 +23248,7 @@
       dom.btnFitPage.addEventListener('click', fitPageToViewport);
     }
 
-    dom.btnNewNotebook.addEventListener('click', openNewNotebookModal);
+    dom.btnNewNotebook.addEventListener('click', openNewNotebookCreation);
     if (dom.inputNotebookName) {
       dom.inputNotebookName.addEventListener('input', () => {
         if (typeof refreshNewNotebookDriveTargetUi === 'function') refreshNewNotebookDriveTargetUi();
@@ -23367,7 +23373,7 @@
       };
       state.newNotebookDriveTarget = null;
       closeNb();
-      const created = await paidCreateNotebook(title, paperType, state.newNotebookCover, templateOptions);
+      const created = await paidCreateNotebook(title, paperType, state.newNotebookCover, templateOptions, newNotebookFolderId);
       if (created && created.notebook) {
         if (chosenDriveTarget && chosenDriveTarget.folderId && created.notebook.folderId) {
           const parentFld = (state.folders || []).find((f) => f.id === created.notebook.folderId);
@@ -25949,7 +25955,10 @@
     }
   }
 
+  let folderCustomizeParentId = null;
+
   function openFolderCustomizeModal(existingFolder = null) {
+    const parentId = state.currentFolderId || null;
     const modal = document.getElementById('modalFolderCustomize');
     const titleEl = document.getElementById('modalFolderCustomizeTitle');
     const nameInput = document.getElementById('inputFolderCustomizeName');
@@ -25965,7 +25974,7 @@
             state.folders.push({
               id: createUid('fld'),
               name,
-              parentId: state.currentFolderId || null,
+              parentId,
               color: palette[state.folders.length % palette.length],
               icon: 'folder',
               starred: false,
@@ -25980,6 +25989,7 @@
     }
 
     state.editingFolderId = existingFolder ? existingFolder.id : null;
+    folderCustomizeParentId = parentId;
     ++folderPhotoImportVersion;
     setFolderPhotoImportStatus();
     const color = normalizeHexColor(existingFolder?.color) || '#0072ce';
@@ -28299,8 +28309,8 @@
   }
 
   // Points d'entrée de l'interface (les fonctions programmatiques restent gratuites pour les tests et l'amorçage)
-  function paidCreateNotebook(...args) {
-    return runDetentePaidCreation(DETENTE_COSTS.notebook, 'Créer un cahier', () => createNotebookProgrammatically(...args), 'notebook');
+  function paidCreateNotebook(title, paperType, coverColor, templateOptions, folderId = state.currentFolderId) {
+    return runDetentePaidCreation(DETENTE_COSTS.notebook, 'Créer un cahier', () => createNotebookProgrammatically(title, paperType, coverColor, templateOptions, folderId), 'notebook');
   }
 
   function paidAddPage(options) {
@@ -31250,7 +31260,7 @@
         const act = btn.dataset.newAction;
         closeGnFilesMenus();
         if (act === 'notebook') {
-          openNewNotebookModal();
+          openNewNotebookCreation();
         } else if (act === 'folder') {
           openFolderCustomizeModal(null);
         } else if (act === 'quicknote') {
@@ -31452,7 +31462,7 @@
         state.folders.push({
           id: createUid('fld'),
           name,
-          parentId: state.currentFolderId || null,
+          parentId: folderCustomizeParentId,
           color: state.folderModalColor || '#0072ce',
           icon: state.folderModalIcon || 'folder',
           starred: false,

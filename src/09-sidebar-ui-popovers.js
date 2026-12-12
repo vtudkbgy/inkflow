@@ -1277,8 +1277,14 @@
   }
 
   let initialDbLoadPromise = null;
+  let newNotebookFolderId = null;
 
-  async function createNotebookProgrammatically(title, paperType = 'grid', coverColor = state.newNotebookCover, templatePageOrOptions = null) {
+  function openNewNotebookCreation() {
+    newNotebookFolderId = state.currentFolderId || null;
+    openNewNotebookModal();
+  }
+
+  async function createNotebookProgrammatically(title, paperType = 'grid', coverColor = state.newNotebookCover, templatePageOrOptions = null, folderId = state.currentFolderId) {
     if (initialDbLoadPromise) {
       try { await initialDbLoadPromise; } catch (_) {}
     }
@@ -1294,7 +1300,7 @@
     const newNb = {
       id: nbId,
       title: cleanTitle,
-      folderId: state.currentFolderId || null,
+      folderId: folderId || null,
       driveTarget: (templatePageOrOptions && templatePageOrOptions.driveTarget)
         ? normalizeNotebookDriveTarget(templatePageOrOptions.driveTarget, cleanTitle)
         : undefined,
@@ -5735,7 +5741,7 @@
       dom.btnFitPage.addEventListener('click', fitPageToViewport);
     }
 
-    dom.btnNewNotebook.addEventListener('click', openNewNotebookModal);
+    dom.btnNewNotebook.addEventListener('click', openNewNotebookCreation);
     if (dom.inputNotebookName) {
       dom.inputNotebookName.addEventListener('input', () => {
         if (typeof refreshNewNotebookDriveTargetUi === 'function') refreshNewNotebookDriveTargetUi();
@@ -5860,7 +5866,7 @@
       };
       state.newNotebookDriveTarget = null;
       closeNb();
-      const created = await paidCreateNotebook(title, paperType, state.newNotebookCover, templateOptions);
+      const created = await paidCreateNotebook(title, paperType, state.newNotebookCover, templateOptions, newNotebookFolderId);
       if (created && created.notebook) {
         if (chosenDriveTarget && chosenDriveTarget.folderId && created.notebook.folderId) {
           const parentFld = (state.folders || []).find((f) => f.id === created.notebook.folderId);

@@ -1818,7 +1818,10 @@
     }
   }
 
+  let folderCustomizeParentId = null;
+
   function openFolderCustomizeModal(existingFolder = null) {
+    const parentId = state.currentFolderId || null;
     const modal = document.getElementById('modalFolderCustomize');
     const titleEl = document.getElementById('modalFolderCustomizeTitle');
     const nameInput = document.getElementById('inputFolderCustomizeName');
@@ -1834,7 +1837,7 @@
             state.folders.push({
               id: createUid('fld'),
               name,
-              parentId: state.currentFolderId || null,
+              parentId,
               color: palette[state.folders.length % palette.length],
               icon: 'folder',
               starred: false,
@@ -1849,6 +1852,7 @@
     }
 
     state.editingFolderId = existingFolder ? existingFolder.id : null;
+    folderCustomizeParentId = parentId;
     ++folderPhotoImportVersion;
     setFolderPhotoImportStatus();
     const color = normalizeHexColor(existingFolder?.color) || '#0072ce';

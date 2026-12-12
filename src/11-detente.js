@@ -500,8 +500,8 @@
   }
 
   // Points d'entrée de l'interface (les fonctions programmatiques restent gratuites pour les tests et l'amorçage)
-  function paidCreateNotebook(...args) {
-    return runDetentePaidCreation(DETENTE_COSTS.notebook, 'Créer un cahier', () => createNotebookProgrammatically(...args), 'notebook');
+  function paidCreateNotebook(title, paperType, coverColor, templateOptions, folderId = state.currentFolderId) {
+    return runDetentePaidCreation(DETENTE_COSTS.notebook, 'Créer un cahier', () => createNotebookProgrammatically(title, paperType, coverColor, templateOptions, folderId), 'notebook');
   }
 
   function paidAddPage(options) {
@@ -3240,9 +3240,19 @@
     const defaultGrid = document.getElementById('settingsDefaultGridSize');
     defaultGrid?.addEventListener('input', () => {
       const output = document.getElementById('settingsDefaultGridSizeValue');
-      if (output) output.textContent = `${defaultGrid.value} px`;
+      const label = `${defaultGrid.value} lignes`;
+      if (output) output.textContent = label;
+      const tpl = getDefaultNotebookTemplate();
+      defaultGrid.setAttribute('aria-valuetext', tpl.sizeId === 'infinite' ? `${label} sur une hauteur de référence` : label);
     });
-    defaultGrid?.addEventListener('change', () => setDefaultPageSettings({ gridSize: Number(defaultGrid.value) }));
+    defaultGrid?.addEventListener('change', () => {
+      const tpl = getDefaultNotebookTemplate();
+      const paper = getTemplatePaper(tpl.sizeId, tpl.orientation, tpl.paperType, tpl.gridSize);
+      setDefaultPageSettings({ gridSize: getPaperSpacingForLineCount(paper, Number(defaultGrid.value)) });
+    });
+    document.getElementById('settingsSwipePageSource')?.addEventListener('change', (event) => {
+      saveDefaultNotebookTemplatePrefs({ swipePageSource: event.target.value });
+    });
     document.getElementById('settingsApplyDefaultPage')?.addEventListener('change', (event) => {
       setDefaultPageSettings({ applyToNewPages: event.target.checked });
     });
@@ -3451,7 +3461,7 @@
         const act = btn.dataset.newAction;
         closeGnFilesMenus();
         if (act === 'notebook') {
-          openNewNotebookModal();
+          openNewNotebookCreation();
         } else if (act === 'folder') {
           openFolderCustomizeModal(null);
         } else if (act === 'quicknote') {
@@ -3653,7 +3663,7 @@
         state.folders.push({
           id: createUid('fld'),
           name,
-          parentId: state.currentFolderId || null,
+          parentId: folderCustomizeParentId,
           color: state.folderModalColor || '#0072ce',
           icon: state.folderModalIcon || 'folder',
           starred: false,
