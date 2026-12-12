@@ -7008,6 +7008,44 @@
     return entry.loaded ? entry.img : null;
   }
 
+  function getPaperLineMetrics(page) {
+    const height = isBoundedPage(page) ? getPageBounds(page).height : PAGE_HEIGHT;
+    switch (page.paperType) {
+      case 'ruled-narrow':
+        return { span: height - Math.round(height * 0.055), scale: 0.72, firstLine: 1, minSpacing: 12 / 0.72 };
+      case 'lined':
+        return { span: height - Math.round(height * 0.06), scale: 1.18, firstLine: 1, minSpacing: 14 };
+      case 'legal':
+        return { span: height - Math.round(height * 0.06), scale: 1, firstLine: 1, minSpacing: 14 };
+      case 'seyes':
+        return { span: height, scale: 1.25, firstLine: 0, minSpacing: 14 };
+      default:
+        return { span: height, scale: 1, firstLine: 0, minSpacing: 14 };
+    }
+  }
+
+  function getPaperLineCount(page, spacing = page.gridSize || 28) {
+    const { span, scale, firstLine, minSpacing } = getPaperLineMetrics(page);
+    return Math.max(1, Math.floor(span / (Math.max(minSpacing, spacing) * scale)) + firstLine);
+  }
+
+  function getPaperSpacingForLineCount(page, count) {
+    const { span, scale, firstLine, minSpacing } = getPaperLineMetrics(page);
+    return Math.max(minSpacing, span / ((count - firstLine + 0.5) * scale));
+  }
+
+  function syncPaperLineCountControl(slider, output, page) {
+    const count = getPaperLineCount(page);
+    const label = `${count} lignes`;
+    if (slider) {
+      slider.min = String(Math.min(count, getPaperLineCount(page, 56)));
+      slider.max = String(Math.max(count, getPaperLineCount(page, 16)));
+      slider.value = String(count);
+      slider.setAttribute('aria-valuetext', isBoundedPage(page) ? label : `${label} sur une hauteur de référence`);
+    }
+    if (output) output.textContent = label;
+  }
+
   function getVisiblePaperSpacing(page, isThumbnail = false) {
     const baseSpacing = Math.max(14, page.gridSize || 28);
     // Adapte le pas de grille en cas de fort dézoom (ex: 13%) pour éviter l'effet de moiré/points gris et garder une grille nette
@@ -7159,7 +7197,7 @@
       targetCtx.stroke();
     } else if (paperType === 'ruled-narrow') {
       // GoodNotes : Interligne étroit (sans marge rouge)
-      const narrowStep = Math.max(12, Math.round(spacing * 0.72));
+      const narrowStep = Math.max(12, spacing * 0.72);
       targetCtx.lineWidth = 1 * invZoom;
       targetCtx.strokeStyle = palette.gridLine;
       targetCtx.beginPath();
@@ -7171,7 +7209,7 @@
       targetCtx.stroke();
     } else if (paperType === 'lined') {
       // GoodNotes : Interligne large (lignes horizontales propres)
-      const wideStep = Math.round(spacing * 1.18);
+      const wideStep = spacing * 1.18;
       targetCtx.lineWidth = 1 * invZoom;
       targetCtx.strokeStyle = palette.gridLine;
       targetCtx.beginPath();
@@ -18649,9 +18687,7 @@
     dom.paperOptionBtns.forEach((b) => b.classList.toggle('active', b.dataset.paper === (page.paperType || 'grid')));
     dom.toneBtns.forEach((b) => b.classList.toggle('active', b.dataset.tone === (page.paperTone || 'ivory')));
     dom.viewModeBtns.forEach((b) => b.classList.toggle('active', b.dataset.viewmode === (page.viewMode || 'infinite')));
-    const gSize = Number.isFinite(page.gridSize) ? page.gridSize : 28;
-    if (dom.gridSpacingSlider) dom.gridSpacingSlider.value = String(gSize);
-    if (dom.gridSpacingVal) dom.gridSpacingVal.textContent = `${gSize}px`;
+    syncPaperLineCountControl(dom.gridSpacingSlider, dom.gridSpacingVal, page);
   }
 
   function selectNotebook(nbId, pageId = null) {
@@ -18869,8 +18905,9 @@
       : {};
     const pages = getActiveNotebookPages();
     const cur = getActivePage();
-    const defaults = !opts.sourcePage && getDefaultPageCreationOptions();
-    const prevPage = opts.sourcePage || defaults || cur || pages[pages.length - 1] || null;
+    const defaults = !opts.sourcePage && getDefaultPageCreationOptions(opts.fromPullToAdd);
+    const previousPage = opts.fromPullToAdd ? pages.filter(isBoundedPage).at(-1) : cur;
+    const prevPage = opts.sourcePage || defaults || previousPage || pages.at(-1) || null;
     const size = opts.pageSize || defaults?.pageSize;
     const orientation = opts.pageOrientation || defaults?.pageOrientation;
     const dims = defaults && (opts.pageSize || opts.pageOrientation)
@@ -22832,8 +22869,8 @@
     }));
     dom.gridSpacingSlider.addEventListener('input', (e) => {
       const p = getActivePage(); if (!p) return;
-      p.gridSize = parseInt(e.target.value, 10);
-      dom.gridSpacingVal.textContent = `${p.gridSize}px`;
+      p.gridSize = getPaperSpacingForLineCount(p, Number(e.target.value));
+      syncPaperLineCountControl(dom.gridSpacingSlider, dom.gridSpacingVal, p);
       requestRender(); scheduleSaveActivePage();
     });
     dom.viewModeBtns.forEach((b) => b.addEventListener('click', () => {
@@ -27095,7 +27132,9 @@
       feedStr(p.title || '');
       feedStr(p.paperType || 'grid');
       feedStr(p.paperTone || 'ivory');
-      feedInt(p.gridSize || 28);
+      const gridSize = p.gridSize || 28;
+      feedInt(gridSize);
+      if (!Number.isInteger(gridSize)) feedStr(gridSize);
       feedStr(p.viewMode || 'infinite');
       feedStr(p.pageSize || '');
       feedStr(p.pageOrientation || '');
@@ -31049,9 +31088,19 @@
     const defaultGrid = document.getElementById('settingsDefaultGridSize');
     defaultGrid?.addEventListener('input', () => {
       const output = document.getElementById('settingsDefaultGridSizeValue');
-      if (output) output.textContent = `${defaultGrid.value} px`;
+      const label = `${defaultGrid.value} lignes`;
+      if (output) output.textContent = label;
+      const tpl = getDefaultNotebookTemplate();
+      defaultGrid.setAttribute('aria-valuetext', tpl.sizeId === 'infinite' ? `${label} sur une hauteur de référence` : label);
     });
-    defaultGrid?.addEventListener('change', () => setDefaultPageSettings({ gridSize: Number(defaultGrid.value) }));
+    defaultGrid?.addEventListener('change', () => {
+      const tpl = getDefaultNotebookTemplate();
+      const paper = getTemplatePaper(tpl.sizeId, tpl.orientation, tpl.paperType, tpl.gridSize);
+      setDefaultPageSettings({ gridSize: getPaperSpacingForLineCount(paper, Number(defaultGrid.value)) });
+    });
+    document.getElementById('settingsSwipePageSource')?.addEventListener('change', (event) => {
+      saveDefaultNotebookTemplatePrefs({ swipePageSource: event.target.value });
+    });
     document.getElementById('settingsApplyDefaultPage')?.addEventListener('change', (event) => {
       setDefaultPageSettings({ applyToNewPages: event.target.checked });
     });
@@ -33785,7 +33834,12 @@
     return { width: w, height: h, viewMode: 'page' };
   }
 
-  function renderGnPaperThumbnail(canvas, tplItem, toneId, orientation, language, gridSize) {
+  function getTemplatePaper(sizeId, orientation, paperType, gridSize) {
+    const dims = getPageDimensionsForSizeAndOrientation(sizeId, orientation);
+    return { paperType, gridSize, viewMode: dims.viewMode, pageWidth: dims.width, pageHeight: dims.height };
+  }
+
+  function renderGnPaperThumbnail(canvas, tplItem, toneId, orientation, language, gridSize, sizeId) {
     if (!canvas || typeof canvas.getContext !== 'function') return;
     const isLand = orientation === 'landscape';
     const cssW = isLand ? 138 : 106;
@@ -33797,20 +33851,17 @@
     if (!tctx) return;
 
     const previewTone = toneId === 'all' ? 'white' : (toneId || 'white');
-    const virtualW = isLand ? 1079 : 834;
-    const virtualH = isLand ? 834 : 1079;
+    const paper = getTemplatePaper(sizeId, orientation, tplItem.id, gridSize);
+    const { pageWidth: virtualW, pageHeight: virtualH } = paper;
     const scaleX = canvas.width / virtualW;
     const scaleY = canvas.height / virtualH;
 
     tctx.save();
     tctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     const mockPage = {
-      paperType: tplItem.id,
+      ...paper,
       paperTone: previewTone,
-      gridSize: Math.max(18, gridSize || 28),
       viewMode: 'page',
-      pageWidth: virtualW,
-      pageHeight: virtualH,
       templateLanguage: language || 'fr',
       customTemplateDataUrl: tplItem.dataUrl || null
     };
@@ -34088,8 +34139,7 @@
     if (applyBtn) applyBtn.textContent = isNewNbPicker ? 'Sélectionner' : 'Appliquer';
     if (colorWrap) colorWrap.classList.toggle('hidden', !isPaper);
     if (spacingCtrl) spacingCtrl.classList.toggle('hidden', !isPaper);
-    if (spacingSlider) spacingSlider.value = String(st.gridSize || 28);
-    if (spacingVal) spacingVal.textContent = `${st.gridSize || 28}px`;
+    syncPaperLineCountControl(spacingSlider, spacingVal, getTemplatePaper(st.sizeId, st.orientation, st.selectedPaperId, st.gridSize));
 
     const btnPort = document.getElementById('gnTplOrientPortrait');
     const btnLand = document.getElementById('gnTplOrientLandscape');
@@ -34195,7 +34245,7 @@
         thumbCanvas.className = 'gn-tpl-thumb-canvas';
         thumbCanvas.setAttribute('aria-hidden', 'true');
         if (isPaper) {
-          renderGnPaperThumbnail(thumbCanvas, item, st.toneId, st.orientation, st.language, st.gridSize);
+          renderGnPaperThumbnail(thumbCanvas, item, st.toneId, st.orientation, st.language, st.gridSize, st.sizeId);
         } else {
           renderGnCoverThumbnail(thumbCanvas, item, st.orientation);
         }
@@ -34308,7 +34358,7 @@
     if (metaEl) {
       const parts = [sizePreset.label, tonePreset.label];
       if (!isInfinite) parts.push(isLand ? 'Paysage' : 'Portrait');
-      parts.push(`${Number.isFinite(tpl.gridSize) ? tpl.gridSize : 28}px`);
+      parts.push(`${getPaperLineCount(getTemplatePaper(tpl.sizeId, tpl.orientation, tpl.paperType, tpl.gridSize))} lignes`);
       metaEl.textContent = parts.join(' · ');
     }
     if (previewWrap) previewWrap.classList.toggle('landscape', !isInfinite && isLand);
@@ -34319,7 +34369,8 @@
         tpl.paperTone || 'white',
         isInfinite ? 'portrait' : (tpl.orientation || 'portrait'),
         tpl.language || 'fr',
-        Number.isFinite(tpl.gridSize) ? tpl.gridSize : 28
+        tpl.gridSize,
+        tpl.sizeId
       );
     }
   }
@@ -34559,9 +34610,9 @@
     const spacingSlider = document.getElementById('gnTplGridSpacingSlider');
     if (spacingSlider) {
       spacingSlider.addEventListener('input', (e) => {
-        gnTemplateModalState.gridSize = parseInt(e.target.value, 10) || 28;
-        const valEl = document.getElementById('gnTplGridSpacingVal');
-        if (valEl) valEl.textContent = `${gnTemplateModalState.gridSize}px`;
+        const st = gnTemplateModalState;
+        const paper = getTemplatePaper(st.sizeId, st.orientation, st.selectedPaperId, st.gridSize);
+        st.gridSize = getPaperSpacingForLineCount(paper, Number(e.target.value));
         renderGnTemplateLibraryModal();
       });
     }
@@ -38628,7 +38679,7 @@
       sizeId: GN_PAGE_SIZE_PRESETS.some((size) => size.id === tpl.sizeId) ? tpl.sizeId : 'goodnotes_standard',
       paperTone: GN_PAPER_TONE_OPTIONS.some((tone) => tone.id === tpl.paperTone && tone.id !== 'all') ? tpl.paperTone : 'white',
       orientation: tpl.orientation === 'landscape' ? 'landscape' : 'portrait',
-      gridSize: Number.isFinite(tpl.gridSize) ? Math.min(56, Math.max(16, tpl.gridSize)) : 28
+      gridSize: Number.isFinite(tpl.gridSize) ? Math.max(14, tpl.gridSize) : 28
     };
   }
 
@@ -38641,8 +38692,11 @@
     dom.modalNewNotebook?.classList.remove('hidden');
   }
 
-  function getDefaultPageCreationOptions() {
-    if (!defaultNotebookTemplate.applyToNewPages) return null;
+  function getDefaultPageCreationOptions(fromPullToAdd = false) {
+    const useDefault = fromPullToAdd
+      ? defaultNotebookTemplate.swipePageSource === 'default'
+      : defaultNotebookTemplate.applyToNewPages;
+    if (!useDefault) return null;
     const tpl = getDefaultNotebookTemplate();
     const dims = getPageDimensionsForSizeAndOrientation(tpl.sizeId, tpl.orientation);
     return {
@@ -38679,10 +38733,13 @@
       orientation.value = tpl.orientation;
       orientation.disabled = tpl.sizeId === 'infinite';
     }
-    const gridSize = document.getElementById('settingsDefaultGridSize');
-    if (gridSize) gridSize.value = String(tpl.gridSize);
-    const gridSizeValue = document.getElementById('settingsDefaultGridSizeValue');
-    if (gridSizeValue) gridSizeValue.textContent = `${tpl.gridSize} px`;
+    syncPaperLineCountControl(
+      document.getElementById('settingsDefaultGridSize'),
+      document.getElementById('settingsDefaultGridSizeValue'),
+      getTemplatePaper(tpl.sizeId, tpl.orientation, tpl.paperType, tpl.gridSize)
+    );
+    const swipeSource = document.getElementById('settingsSwipePageSource');
+    if (swipeSource) swipeSource.value = tpl.swipePageSource === 'default' ? 'default' : 'previous';
     const apply = document.getElementById('settingsApplyDefaultPage');
     if (apply) apply.checked = tpl.applyToNewPages;
   }
@@ -38803,7 +38860,8 @@
           sizeId: tpl.sizeId || 'goodnotes_standard',
           orientation: tpl.orientation || 'portrait',
           coverTemplateId: tpl.coverTemplateId || null,
-          applyToNewPages: tpl.applyToNewPages === true
+          applyToNewPages: tpl.applyToNewPages === true,
+          swipePageSource: tpl.swipePageSource === 'default' ? 'default' : 'previous'
         }));
       }
     } catch (_) {}
@@ -39193,7 +39251,8 @@
         tpl.paperTone || 'white',
         activeSize.isInfinite ? 'portrait' : (tpl.orientation || 'portrait'),
         tpl.language || 'fr',
-        Number.isFinite(tpl.gridSize) ? tpl.gridSize : 28
+        tpl.gridSize,
+        tpl.sizeId
       );
     }
 

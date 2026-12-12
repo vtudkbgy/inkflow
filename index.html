@@ -1850,11 +1850,11 @@
         </div>
 
         <div class="form-field">
-          <label style="display:flex;justify-content:space-between;">
-            <span>Espacement de la réglure</span>
-            <span id="gridSpacingVal" class="value-badge">28px</span>
+          <label for="gridSpacingSlider" style="display:flex;justify-content:space-between;">
+            <span>Nombre de lignes</span>
+            <span id="gridSpacingVal" class="value-badge"></span>
           </label>
-          <input type="range" class="range-slider" id="gridSpacingSlider" min="16" max="56" step="2" value="28" style="width:100%" />
+          <input type="range" class="range-slider" id="gridSpacingSlider" step="1" style="width:100%" />
         </div>
 
         <div class="form-field">
@@ -2782,10 +2782,10 @@
             </button>
             <div class="gn-tpl-dropdown gn-tpl-dropdown-up hidden" id="gnTplScopeMenu" role="listbox" aria-label="Portée d'application"></div>
           </div>
-          <div class="gn-tpl-spacing-control" id="gnTplSpacingControl" title="Espacement de la réglure">
-            <span class="gn-tpl-spacing-label">Réglure</span>
-            <input type="range" id="gnTplGridSpacingSlider" min="16" max="56" step="2" value="28" aria-label="Espacement de la réglure" />
-            <span class="gn-tpl-spacing-val" id="gnTplGridSpacingVal">28px</span>
+          <div class="gn-tpl-spacing-control" id="gnTplSpacingControl">
+            <label class="gn-tpl-spacing-label" for="gnTplGridSpacingSlider">Nombre de lignes</label>
+            <input type="range" id="gnTplGridSpacingSlider" step="1" />
+            <span class="gn-tpl-spacing-val" id="gnTplGridSpacingVal"></span>
           </div>
         </div>
 
@@ -3318,21 +3318,31 @@ npm run build:linux  # Exporter en .AppImage / .deb</pre>
                 <select id="settingsDefaultPaperTone" class="app-settings-select"></select>
               </label>
               <div class="app-settings-row">
-                <label class="app-settings-label" for="settingsDefaultGridSize">Espacement de la réglure</label>
+                <label class="app-settings-label" for="settingsDefaultGridSize">Nombre de lignes</label>
                 <div class="app-settings-delay-control">
-                  <input type="range" class="range-slider" id="settingsDefaultGridSize" min="16" max="56" step="2" value="28" />
-                  <output id="settingsDefaultGridSizeValue" for="settingsDefaultGridSize">28 px</output>
+                  <input type="range" class="range-slider" id="settingsDefaultGridSize" step="1" />
+                  <output id="settingsDefaultGridSizeValue" for="settingsDefaultGridSize"></output>
                 </div>
               </div>
               <label class="app-settings-row app-settings-toggle-row">
                 <span class="app-settings-row-info">
-                  <span class="app-settings-label">Utiliser pour les pages ajoutées</span>
+                  <span class="app-settings-label">Utiliser avec le bouton Ajouter une page</span>
                   <span class="app-settings-sub">Quand cette option est désactivée, une page ajoutée reprend le modèle de la page actuelle.</span>
                 </span>
                 <span class="gn-ios-switch">
                   <input type="checkbox" id="settingsApplyDefaultPage" />
                   <span class="gn-ios-slider"></span>
                 </span>
+              </label>
+              <label class="app-settings-row">
+                <span class="app-settings-row-info">
+                  <span class="app-settings-label">Page ajoutée par balayage</span>
+                  <span class="app-settings-sub">Quand vous dépassez le bas du cahier.</span>
+                </span>
+                <select id="settingsSwipePageSource" class="app-settings-select">
+                  <option value="previous">Page précédente</option>
+                  <option value="default">Page par défaut</option>
+                </select>
               </label>
             </section>
 

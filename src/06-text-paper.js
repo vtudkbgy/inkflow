@@ -942,6 +942,44 @@
     return entry.loaded ? entry.img : null;
   }
 
+  function getPaperLineMetrics(page) {
+    const height = isBoundedPage(page) ? getPageBounds(page).height : PAGE_HEIGHT;
+    switch (page.paperType) {
+      case 'ruled-narrow':
+        return { span: height - Math.round(height * 0.055), scale: 0.72, firstLine: 1, minSpacing: 12 / 0.72 };
+      case 'lined':
+        return { span: height - Math.round(height * 0.06), scale: 1.18, firstLine: 1, minSpacing: 14 };
+      case 'legal':
+        return { span: height - Math.round(height * 0.06), scale: 1, firstLine: 1, minSpacing: 14 };
+      case 'seyes':
+        return { span: height, scale: 1.25, firstLine: 0, minSpacing: 14 };
+      default:
+        return { span: height, scale: 1, firstLine: 0, minSpacing: 14 };
+    }
+  }
+
+  function getPaperLineCount(page, spacing = page.gridSize || 28) {
+    const { span, scale, firstLine, minSpacing } = getPaperLineMetrics(page);
+    return Math.max(1, Math.floor(span / (Math.max(minSpacing, spacing) * scale)) + firstLine);
+  }
+
+  function getPaperSpacingForLineCount(page, count) {
+    const { span, scale, firstLine, minSpacing } = getPaperLineMetrics(page);
+    return Math.max(minSpacing, span / ((count - firstLine + 0.5) * scale));
+  }
+
+  function syncPaperLineCountControl(slider, output, page) {
+    const count = getPaperLineCount(page);
+    const label = `${count} lignes`;
+    if (slider) {
+      slider.min = String(Math.min(count, getPaperLineCount(page, 56)));
+      slider.max = String(Math.max(count, getPaperLineCount(page, 16)));
+      slider.value = String(count);
+      slider.setAttribute('aria-valuetext', isBoundedPage(page) ? label : `${label} sur une hauteur de référence`);
+    }
+    if (output) output.textContent = label;
+  }
+
   function getVisiblePaperSpacing(page, isThumbnail = false) {
     const baseSpacing = Math.max(14, page.gridSize || 28);
     // Adapte le pas de grille en cas de fort dézoom (ex: 13%) pour éviter l'effet de moiré/points gris et garder une grille nette
@@ -1093,7 +1131,7 @@
       targetCtx.stroke();
     } else if (paperType === 'ruled-narrow') {
       // GoodNotes : Interligne étroit (sans marge rouge)
-      const narrowStep = Math.max(12, Math.round(spacing * 0.72));
+      const narrowStep = Math.max(12, spacing * 0.72);
       targetCtx.lineWidth = 1 * invZoom;
       targetCtx.strokeStyle = palette.gridLine;
       targetCtx.beginPath();
@@ -1105,7 +1143,7 @@
       targetCtx.stroke();
     } else if (paperType === 'lined') {
       // GoodNotes : Interligne large (lignes horizontales propres)
-      const wideStep = Math.round(spacing * 1.18);
+      const wideStep = spacing * 1.18;
       targetCtx.lineWidth = 1 * invZoom;
       targetCtx.strokeStyle = palette.gridLine;
       targetCtx.beginPath();

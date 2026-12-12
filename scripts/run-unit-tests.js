@@ -3559,24 +3559,36 @@ async function runTests() {
     choose('settingsDefaultPageSize', 'a5');
     choose('settingsDefaultPageOrientation', 'landscape');
     choose('settingsDefaultPaperTone', 'ivory');
-    choose('settingsDefaultGridSize', 34);
+    choose('settingsDefaultGridSize', 24);
+    assert.equal(el('settingsDefaultGridSizeValue').textContent, '24 lignes');
     assert.equal(el('settingsApplyDefaultPage').checked, true);
+    assert.equal(el('settingsSwipePageSource').value, 'previous');
     localApi.closeAppSettingsModal();
 
     const { notebook, firstPage } = await localApi.createNotebookProgrammatically('Page par défaut', 'seyes');
     const added = await localApi.addNewPageToActiveNotebook();
     assert.deepEqual(
-      [added.paperType, added.pageSize, added.pageOrientation, added.paperTone, added.gridSize, added.pageWidth, added.pageHeight],
-      ['dotted', 'a5', 'landscape', 'ivory', 34, 1091, 769]
+      [added.paperType, added.pageSize, added.pageOrientation, added.paperTone, added.pageWidth, added.pageHeight],
+      ['dotted', 'a5', 'landscape', 'ivory', 1091, 769]
     );
+    assert.equal(Math.floor(added.pageHeight / added.gridSize), 24);
     assert.equal(firstPage.paperType, 'seyes');
 
+    localApi.selectNotebook(notebook.id, firstPage.id);
+    const inheritedBySwipe = await localApi.addNewPageToActiveNotebook({ fromPullToAdd: true });
+    assert.equal(inheritedBySwipe.paperType, 'dotted');
+    assert.equal(inheritedBySwipe.gridSize, added.gridSize);
+    assert.equal(inheritedBySwipe.pageOrientation, 'landscape');
+    assert.equal(inheritedBySwipe.pageHeight, 769);
+
+    choose('settingsSwipePageSource', 'default');
     const reopened = createAppSandbox(storage);
     const reopenedApi = reopened.__plumeStudioApi;
     await reopenedApi.waitForInitialDbLoad();
     reopenedApi.openAppSettingsModal();
     assert.equal(reopened.document.getElementById('settingsDefaultPageSize').value, 'a5');
     assert.equal(reopened.document.getElementById('settingsApplyDefaultPage').checked, true);
+    assert.equal(reopened.document.getElementById('settingsSwipePageSource').value, 'default');
 
     choose('settingsDefaultPageSize', 'infinite');
     assert.equal(el('settingsDefaultPageOrientation').disabled, true);
@@ -3584,6 +3596,7 @@ async function runTests() {
     const inherit = el('settingsApplyDefaultPage');
     inherit.checked = false;
     inherit.dispatchEvent({ type: 'change', target: inherit });
+    assert.equal((await localApi.addNewPageToActiveNotebook({ fromPullToAdd: true })).viewMode, 'infinite');
     localApi.selectNotebook(notebook.id, firstPage.id);
     assert.equal((await localApi.addNewPageToActiveNotebook()).paperType, 'seyes');
     assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), /id="gnTplBtnLang"/);

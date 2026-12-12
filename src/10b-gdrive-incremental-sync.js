@@ -437,7 +437,9 @@
       feedStr(p.title || '');
       feedStr(p.paperType || 'grid');
       feedStr(p.paperTone || 'ivory');
-      feedInt(p.gridSize || 28);
+      const gridSize = p.gridSize || 28;
+      feedInt(gridSize);
+      if (!Number.isInteger(gridSize)) feedStr(gridSize);
       feedStr(p.viewMode || 'infinite');
       feedStr(p.pageSize || '');
       feedStr(p.pageOrientation || '');

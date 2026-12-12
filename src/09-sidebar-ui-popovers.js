@@ -1142,9 +1142,7 @@
     dom.paperOptionBtns.forEach((b) => b.classList.toggle('active', b.dataset.paper === (page.paperType || 'grid')));
     dom.toneBtns.forEach((b) => b.classList.toggle('active', b.dataset.tone === (page.paperTone || 'ivory')));
     dom.viewModeBtns.forEach((b) => b.classList.toggle('active', b.dataset.viewmode === (page.viewMode || 'infinite')));
-    const gSize = Number.isFinite(page.gridSize) ? page.gridSize : 28;
-    if (dom.gridSpacingSlider) dom.gridSpacingSlider.value = String(gSize);
-    if (dom.gridSpacingVal) dom.gridSpacingVal.textContent = `${gSize}px`;
+    syncPaperLineCountControl(dom.gridSpacingSlider, dom.gridSpacingVal, page);
   }
 
   function selectNotebook(nbId, pageId = null) {
@@ -1362,8 +1360,9 @@
       : {};
     const pages = getActiveNotebookPages();
     const cur = getActivePage();
-    const defaults = !opts.sourcePage && getDefaultPageCreationOptions();
-    const prevPage = opts.sourcePage || defaults || cur || pages[pages.length - 1] || null;
+    const defaults = !opts.sourcePage && getDefaultPageCreationOptions(opts.fromPullToAdd);
+    const previousPage = opts.fromPullToAdd ? pages.filter(isBoundedPage).at(-1) : cur;
+    const prevPage = opts.sourcePage || defaults || previousPage || pages.at(-1) || null;
     const size = opts.pageSize || defaults?.pageSize;
     const orientation = opts.pageOrientation || defaults?.pageOrientation;
     const dims = defaults && (opts.pageSize || opts.pageOrientation)
@@ -5325,8 +5324,8 @@
     }));
     dom.gridSpacingSlider.addEventListener('input', (e) => {
       const p = getActivePage(); if (!p) return;
-      p.gridSize = parseInt(e.target.value, 10);
-      dom.gridSpacingVal.textContent = `${p.gridSize}px`;
+      p.gridSize = getPaperSpacingForLineCount(p, Number(e.target.value));
+      syncPaperLineCountControl(dom.gridSpacingSlider, dom.gridSpacingVal, p);
       requestRender(); scheduleSaveActivePage();
     });
     dom.viewModeBtns.forEach((b) => b.addEventListener('click', () => {
