@@ -35166,6 +35166,25 @@
     invalidateViewportRectCache();
   }
 
+  function captureSplitResizeAnchor(view, viewport) {
+    const rect = viewport.getBoundingClientRect();
+    return {
+      width: Math.max(1, rect.width - 28),
+      zoom: view.zoom,
+      x: (rect.width / 2 - view.panX) / view.zoom,
+      y: (rect.height / 2 - view.panY) / view.zoom
+    };
+  }
+
+  function scaleSplitPane(view, rect, anchor, minZoom, maxZoom) {
+    if (rect.width <= 28 || rect.height <= 0) return;
+    // Garder les marges du mode ajusté et le point de lecture, même après un aller-retour du séparateur.
+    const zoom = anchor.zoom * (rect.width - 28) / anchor.width;
+    view.zoom = Math.max(minZoom, Math.min(maxZoom, zoom));
+    view.panX = rect.width / 2 - anchor.x * view.zoom;
+    view.panY = rect.height / 2 - anchor.y * view.zoom;
+  }
+
   function applySplitViewLayout() {
     const sv = state.splitView;
     const shell = document.getElementById('workspaceSplitShell');
@@ -35234,6 +35253,11 @@
     syncSplitNotebookButtons();
     if (sv.pickerOpen) renderSplitNotebookPickerList();
 
+    syncSplitZoomControls();
+  }
+
+  function syncSplitZoomControls() {
+    const sv = state.splitView;
     const zoomPct = `${Math.round((sv.zoom || 0.72) * 100)}%`;
     const atMinZoom = (sv.zoom || 0.72) <= SPLIT_MIN_ZOOM + 0.005;
     const atMaxZoom = (sv.zoom || 0.72) >= SPLIT_MAX_ZOOM - 0.005;
@@ -36415,22 +36439,53 @@
     // Séparateur vertical redimensionnable (25% à 75%, double-clic = 50/50)
     const resizer = document.getElementById('splitResizer');
     const shell = document.getElementById('workspaceSplitShell');
-    if (resizer && shell) {
-      let dragging = false;
+    if (resizer && shell && vp) {
+      let drag = null;
+      const captureAnchors = () => {
+        stopViewportAnimations();
+        stopSplitBounce();
+        return {
+          primary: captureSplitResizeAnchor(state, dom.canvasViewport),
+          secondary: captureSplitResizeAnchor(state.splitView, vp)
+        };
+      };
       const resize = (ratio) => {
+        const sv = state.splitView;
+        if (!sv.open || Math.max(0.25, Math.min(0.75, ratio)) === sv.ratio) return;
+        const anchors = drag || captureAnchors();
         setSplitLeftRatio(ratio);
+        const primaryRect = getCachedViewportRect();
+        const secondaryRect = vp.getBoundingClientRect();
+        const page = getActivePage();
+        const { minZoom, maxZoom } = getViewportZoomLimits(page);
+        scaleSplitPane(state, primaryRect, anchors.primary, minZoom, maxZoom);
+        const pan = clampViewportPan(state.panX, state.panY, state.zoom, page);
+        state.panX = pan.panX;
+        state.panY = pan.panY;
+        scaleSplitPane(sv, secondaryRect, anchors.secondary, SPLIT_MIN_ZOOM, SPLIT_MAX_ZOOM);
+        const stack = getSplitPaneStack();
+        if (stack) sv.panY = splitPageEdgeY(sv.panY, secondaryRect, sv.zoom, stack);
+        if (dom.btnZoomReset) dom.btnZoomReset.textContent = `${Math.round(state.zoom * 100)}%`;
+        syncSplitZoomControls();
+        syncWorldLayerTransform();
+        invalidateStaticInkCache();
         requestRender();
         scheduleSplitPaneRender();
+        if (!drag) {
+          scheduleSaveWorkspaceViewport();
+          scheduleHiDpiPdfCheck();
+        }
         if (state.splitView.pickerOpen) positionSplitNotebookPopover();
       };
       resizer.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        dragging = true;
+        if (drag || !state.splitView.open) return;
+        drag = { pointerId: e.pointerId, ...captureAnchors() };
         resizer.classList.add('dragging');
         try { if (typeof e.pointerId === 'number') resizer.setPointerCapture(e.pointerId); } catch (_) {}
       });
       resizer.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
+        if (!drag || e.pointerId !== drag.pointerId) return;
         const rect = shell.getBoundingClientRect();
         if (rect.width <= 0) return;
         const gripWidth = resizer.offsetWidth || 8;
@@ -36438,13 +36493,12 @@
         if (available > 0) resize((e.clientX - rect.left - gripWidth / 2) / available);
       });
       const stopDrag = (e) => {
-        if (!dragging) return;
-        dragging = false;
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        drag = null;
         resizer.classList.remove('dragging');
         try { if (typeof e.pointerId === 'number') resizer.releasePointerCapture(e.pointerId); } catch (_) {}
-        invalidateStaticInkCache();
-        requestRender();
-        scheduleSplitPaneRender();
+        scheduleSaveWorkspaceViewport();
+        scheduleHiDpiPdfCheck();
       };
       resizer.addEventListener('pointerup', stopDrag);
       resizer.addEventListener('pointercancel', stopDrag);
