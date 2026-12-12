@@ -1508,7 +1508,7 @@ html, body {
   gap: 8px;
   cursor: default;
 }
-.toolbar-pos-bottom #manualWritingControls, .split-workspace #manualWritingControls { top: var(--writing-inset); }
+.toolbar-pos-bottom #manualWritingControls { top: var(--writing-inset); }
 #manualWritingControls.on-right { left: auto; right: var(--writing-inset); }
 #manualWritingControls[hidden], .read-only-mode #manualWritingControls { display: none; }
 #manualWritingControls button {
@@ -11800,15 +11800,6 @@ html, body {
   flex-direction: row;
   position: relative;
   overflow: hidden;
-}
-
-.workspace-area.split-workspace > .floating-header {
-  position: relative;
-  flex: none;
-}
-
-.toolbar-pos-bottom .workspace-area.split-workspace > .floating-header {
-  order: 1;
 }
 
 .workspace-split-shell.split-active {

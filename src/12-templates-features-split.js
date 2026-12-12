@@ -1336,25 +1336,55 @@
     return { minX, maxX, spanW };
   }
 
+  const splitPanSamples = [];
+
+  function startSplitInertia(vp) {
+    const sv = state.splitView;
+    const advance = createPanInertiaStep(splitPanSamples);
+    const rect = vp.getBoundingClientRect();
+    const stack = getSplitPaneStack();
+    if (!advance || (stack && splitPageEdgeY(sv.panY, rect, sv.zoom, stack) !== sv.panY)) {
+      settleSplitPage(vp);
+      return;
+    }
+    const step = (now) => {
+      splitBounceFrame = null;
+      if (!sv.open || sv.isPanning) return;
+      const delta = advance(now);
+      if (!delta) return settleSplitPage(vp);
+      const current = getSplitPaneStack();
+      const y = sv.panY + delta.dy;
+      const nextY = current ? splitPageEdgeY(y, rect, sv.zoom, current) : y;
+      const moved = Math.hypot(delta.dx, nextY - sv.panY);
+      sv.panX += delta.dx;
+      sv.panY = nextY;
+      syncSplitPageFromViewport(rect);
+      renderSplitPane();
+      if (moved < 0.1) return settleSplitPage(vp);
+      splitBounceFrame = requestAnimationFrame(step);
+    };
+    splitBounceFrame = requestAnimationFrame(step);
+  }
+
   let splitBounceFrame = null;
   let splitBounceTimer = null;
 
   function stopSplitBounce() {
+    splitPanSamples.length = 0;
     clearTimeout(splitBounceTimer);
     if (splitBounceFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(splitBounceFrame);
     splitBounceFrame = null;
   }
 
-  function splitPageEdgeY(y, height, zoom, stack) {
-    const stackHeight = stack.totalHeight * zoom;
-    if (stackHeight <= height - 40) return (height - stackHeight - 8) / 2 - stack.minRelY * zoom;
-    return Math.max(height - stack.maxRelY * zoom - 24, Math.min(32 - stack.minRelY * zoom, y));
+  function splitPageEdgeY(y, rect, zoom, stack) {
+    const limits = getBoundedVerticalScrollLimits(zoom, stack.activeItem.page, rect, stack);
+    return limits ? Math.max(limits.minPanY, Math.min(limits.maxPanY, y)) : y;
   }
 
   function dragSplitPageY(rawY, rect) {
     const stack = getSplitPaneStack();
     if (!stack) return rawY;
-    const edge = splitPageEdgeY(rawY, rect.height, state.splitView.zoom, stack);
+    const edge = splitPageEdgeY(rawY, rect, state.splitView.zoom, stack);
     const excess = rawY - edge;
     return edge + Math.sign(excess) * Math.min(GN_PULL_TO_ADD_MAX_VISUAL_PX, Math.abs(excess) * GN_PULL_TO_ADD_RUBBER_FACTOR);
   }
@@ -1372,7 +1402,7 @@
     const zoom = Math.max(startZoom, fit);
     const x = sv.panX, y = sv.panY;
     const targetX = zoom > startZoom ? (rect.width - bounds.width * zoom) / 2 : x;
-    const targetY = splitPageEdgeY(y, rect.height, zoom, stack);
+    const targetY = splitPageEdgeY(y, rect, zoom, stack);
     if (targetY === y && startZoom === zoom) return;
     const start = performance.now();
     const frame = (now) => {
@@ -1432,7 +1462,7 @@
     state.splitView.zoom = targetZoom;
     const centeredLeft = Math.max(10, Math.round((rect.width - hb.spanW * targetZoom) * 0.5));
     state.splitView.panX = Math.round(centeredLeft - hb.minX * targetZoom);
-    state.splitView.panY = 16;
+    state.splitView.panY = isBoundedPage(page) ? 58 : 16;
     syncSplitViewUi();
     renderSplitPane();
   }
@@ -1559,7 +1589,6 @@
   function applySplitViewLayout() {
     const sv = state.splitView;
     const shell = document.getElementById('workspaceSplitShell');
-    document.getElementById('workspaceArea')?.classList.toggle('split-workspace', sv.open);
     shell?.classList.toggle('split-active', sv.open);
     shell?.classList.toggle('split-edit-right', sv.open && sv.editSide === 'right');
     setSplitLeftRatio(sv.ratio);
@@ -1645,7 +1674,8 @@
       }
     }
     const isDark = !pageItem.pdfId && (pageItem.paperTone === 'dark' || pageItem.paperTone === 'blueprint');
-    const cachedSurface = typeof ensureSplitOffscreenPageBitmap === 'function'
+    // Le PDF dispose déjà de son bitmap. Éviter de reconstruire le cache monopage à chaque passage entre deux feuilles.
+    const cachedSurface = !pageItem.pdfId && typeof ensureSplitOffscreenPageBitmap === 'function'
       ? ensureSplitOffscreenPageBitmap(pageItem, pw, ph, Math.max(1, dpr * zoom), isDark)
       : null;
 
@@ -1753,6 +1783,11 @@
     }
 
     const stack = getSplitPaneStack(page);
+    // Précharger uniquement les deux voisins avant leur entrée dans le volet.
+    for (const i of [stack.activeIdx - 1, stack.activeIdx + 1]) {
+      const neighbor = stack.items[i]?.page;
+      if (page.pdfId && neighbor?.pdfId === page.pdfId) ensurePdfPageRendered(neighbor, 0, true);
+    }
     const top = -sv.panY / z;
     const bottom = (rect.height - sv.panY) / z;
     for (const { page: itemPage, index, width, height, relX, relY } of stack.items) {
@@ -2687,6 +2722,7 @@
         }
         state.splitView.isPanning = true;
         splitPanPointerId = e.pointerId;
+        recordPanVelocitySample(e.clientX, e.clientY, performance.now(), splitPanSamples);
         state.splitView.panStartScreen = { x: e.clientX, y: e.clientY };
         state.splitView.panStartOffset = { x: state.splitView.panX, y: state.splitView.panY };
         try { if (typeof e.pointerId === 'number') vp.setPointerCapture(e.pointerId); } catch (_) {}
@@ -2715,6 +2751,7 @@
         }
         if (!state.splitView.isPanning) return;
         if (splitPanPointerId !== null && e.pointerId !== undefined && e.pointerId !== splitPanPointerId) return;
+        recordPanVelocitySample(e.clientX, e.clientY, performance.now(), splitPanSamples);
         state.splitView.panX = state.splitView.panStartOffset.x + (e.clientX - state.splitView.panStartScreen.x);
         const rect = vp.getBoundingClientRect();
         state.splitView.panY = dragSplitPageY(state.splitView.panStartOffset.y + e.clientY - state.splitView.panStartScreen.y, rect);
@@ -2748,7 +2785,8 @@
         }
         if (!state.splitView.isPanning) return;
         state.splitView.isPanning = false;
-        settleSplitPage(vp);
+        if (e.type === 'pointerup') startSplitInertia(vp);
+        else settleSplitPage(vp);
         splitPanPointerId = null;
         try { if (typeof e.pointerId === 'number') vp.releasePointerCapture(e.pointerId); } catch (_) {}
       };

@@ -1473,10 +1473,10 @@
     panVelocitySamples.length = 0;
   }
 
-  function recordPanVelocitySample(clientX, clientY, nowMs = performance.now()) {
-    panVelocitySamples.push({ x: clientX, y: clientY, t: nowMs });
-    while (panVelocitySamples.length > 2 && nowMs - panVelocitySamples[0].t > 70) {
-      panVelocitySamples.shift();
+  function recordPanVelocitySample(clientX, clientY, nowMs = performance.now(), samples = panVelocitySamples) {
+    samples.push({ x: clientX, y: clientY, t: nowMs });
+    while (samples.length > 2 && nowMs - samples[0].t > 70) {
+      samples.shift();
     }
   }
 
@@ -1676,7 +1676,7 @@
     const rect = dom.canvasViewport ? dom.canvasViewport.getBoundingClientRect() : null;
     const b = getPageBounds(page);
     if (!rect || rect.width <= 0 || rect.height <= 0) return 0.72;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const bottomPad = 14;
     const availW = Math.max(200, rect.width - 28);
     const availH = Math.max(200, rect.height - topSafe - bottomPad);
@@ -1690,7 +1690,7 @@
     if (rect.width <= 0 || rect.height <= 0) return false;
     const fitZoom = getBoundedFitHeightZoom(page);
     const b = getPageBounds(page);
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const bottomPad = 14;
     const availH = rect.height - topSafe - bottomPad;
     const needsHeightAlignment = !state.splitView.open && b.height * state.zoom < availH - 2;
@@ -1718,15 +1718,13 @@
   const GN_PULL_TO_ADD_MAX_VISUAL_PX = 132;
   const GN_PULL_TO_ADD_RUBBER_FACTOR = 0.54;
 
-  function getBoundedVerticalScrollLimits(zoom, page) {
-    const rect = dom.canvasViewport ? dom.canvasViewport.getBoundingClientRect() : null;
+  function getBoundedVerticalScrollLimits(zoom, page, rect = dom.canvasViewport?.getBoundingClientRect(), stack = getBoundedStackInfo(page)) {
     if (!rect || rect.width <= 0 || rect.height <= 0 || !isBoundedPage(page)) return null;
     const vw = rect.width;
     const vh = rect.height;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const bottomPad = 24;
     const b = getPageBounds(page);
-    const stack = getBoundedStackInfo(page);
     if (stack && stack.items.length > 1) {
       const scaledW = stack.maxWidth * zoom;
       const scaledTotalH = stack.totalHeight * zoom;
@@ -1836,6 +1834,11 @@
     }
   }
 
+  function canPullToAdd(limits) {
+    const last = limits?.stack?.items.at(-1)?.page || getActivePage();
+    return last && !last.pdfId && !last.isPdfPage;
+  }
+
   function applyBoundedPanWithPullToAdd(rawPanX, rawPanY, source = 'pan') {
     const page = getActivePage();
     if (!isBoundedPage(page)) {
@@ -1850,7 +1853,7 @@
     const clampedX = clampViewportPan(rawPanX, limits.minPanY, state.zoom, page).panX;
 
     // En défilement vertical continu multi-pages : le "Tirer pour ajouter une page" se déclenche en bas de la DERNIÈRE page
-    if (rawPanY < limits.minPanY) {
+    if (rawPanY < limits.minPanY && canPullToAdd(limits)) {
       const rawExcess = limits.minPanY - rawPanY;
       const visualOffset = Math.min(GN_PULL_TO_ADD_MAX_VISUAL_PX, rawExcess * GN_PULL_TO_ADD_RUBBER_FACTOR);
       const percentage = rawExcess / GN_PULL_TO_ADD_THRESHOLD_PX;
@@ -1908,6 +1911,7 @@
       const pages = getActiveNotebookPages();
       const curIdx = pages.findIndex((p) => p.id === state.activePageId);
       if (action === 'add') {
+        if (!canPullToAdd(getBoundedVerticalScrollLimits(state.zoom, page))) return false;
         pta.isCommitting = true;
         Promise.resolve(paidAddPage({ fromPullToAdd: true })).catch(() => {}).finally(() => {
           state.pullToAdd.isCommitting = false;
@@ -1940,7 +1944,7 @@
     if (!rect || rect.width <= 0 || rect.height <= 0) return { panX, panY };
     const vw = rect.width;
     const vh = rect.height;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
 
     if (isBoundedPage(page)) {
       const b = getPageBounds(page);
@@ -1998,12 +2002,12 @@
     };
   }
 
-  function startPanInertiaLoop() {
-    if (panVelocitySamples.length < 2) return;
-    const first = panVelocitySamples[0];
-    const last = panVelocitySamples[panVelocitySamples.length - 1];
+  function createPanInertiaStep(samples) {
+    if (samples.length < 2) return;
+    const first = samples[0];
+    const last = samples[samples.length - 1];
     const dt = Math.max(1, last.t - first.t);
-    if (dt > 120) return;
+    if (dt > 120 || performance.now() - last.t > 100) return;
     let vx = (last.x - first.x) / dt;
     let vy = (last.y - first.y) / dt;
     const speed = Math.hypot(vx, vy);
@@ -2015,8 +2019,7 @@
       vy = (vy / speed) * maxSpeed;
     }
     let lastTick = performance.now();
-    const step = (now) => {
-      panInertiaFrame = null;
+    return (now) => {
       const tickTs = typeof now === 'number' ? now : performance.now();
       const frameDt = Math.max(4, Math.min(48, tickTs - lastTick));
       lastTick = tickTs;
@@ -2028,6 +2031,18 @@
       if (Math.hypot(dx, dy) < 0.15) {
         return;
       }
+      return { dx, dy };
+    };
+  }
+
+  function startPanInertiaLoop() {
+    const advance = createPanInertiaStep(panVelocitySamples);
+    if (!advance) return;
+    const step = (now) => {
+      panInertiaFrame = null;
+      const delta = advance(now);
+      if (!delta) return;
+      const { dx, dy } = delta;
       const nextPan = clampViewportPan(state.panX + dx, state.panY + dy, state.zoom, getActivePage());
       const moved = Math.hypot(nextPan.panX - state.panX, nextPan.panY - state.panY);
       state.panX = nextPan.panX;
@@ -2160,7 +2175,7 @@
     const pw = bounds.width;
     const ph = bounds.height;
     const availW = rect.width - 28;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const availH = rect.height - topSafe - 14;
     const targetZoom = isBoundedPage(page)
       ? Math.min(availW / pw, availH / ph)

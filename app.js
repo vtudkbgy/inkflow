@@ -4776,10 +4776,10 @@
     panVelocitySamples.length = 0;
   }
 
-  function recordPanVelocitySample(clientX, clientY, nowMs = performance.now()) {
-    panVelocitySamples.push({ x: clientX, y: clientY, t: nowMs });
-    while (panVelocitySamples.length > 2 && nowMs - panVelocitySamples[0].t > 70) {
-      panVelocitySamples.shift();
+  function recordPanVelocitySample(clientX, clientY, nowMs = performance.now(), samples = panVelocitySamples) {
+    samples.push({ x: clientX, y: clientY, t: nowMs });
+    while (samples.length > 2 && nowMs - samples[0].t > 70) {
+      samples.shift();
     }
   }
 
@@ -4979,7 +4979,7 @@
     const rect = dom.canvasViewport ? dom.canvasViewport.getBoundingClientRect() : null;
     const b = getPageBounds(page);
     if (!rect || rect.width <= 0 || rect.height <= 0) return 0.72;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const bottomPad = 14;
     const availW = Math.max(200, rect.width - 28);
     const availH = Math.max(200, rect.height - topSafe - bottomPad);
@@ -4993,7 +4993,7 @@
     if (rect.width <= 0 || rect.height <= 0) return false;
     const fitZoom = getBoundedFitHeightZoom(page);
     const b = getPageBounds(page);
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const bottomPad = 14;
     const availH = rect.height - topSafe - bottomPad;
     const needsHeightAlignment = !state.splitView.open && b.height * state.zoom < availH - 2;
@@ -5021,15 +5021,13 @@
   const GN_PULL_TO_ADD_MAX_VISUAL_PX = 132;
   const GN_PULL_TO_ADD_RUBBER_FACTOR = 0.54;
 
-  function getBoundedVerticalScrollLimits(zoom, page) {
-    const rect = dom.canvasViewport ? dom.canvasViewport.getBoundingClientRect() : null;
+  function getBoundedVerticalScrollLimits(zoom, page, rect = dom.canvasViewport?.getBoundingClientRect(), stack = getBoundedStackInfo(page)) {
     if (!rect || rect.width <= 0 || rect.height <= 0 || !isBoundedPage(page)) return null;
     const vw = rect.width;
     const vh = rect.height;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const bottomPad = 24;
     const b = getPageBounds(page);
-    const stack = getBoundedStackInfo(page);
     if (stack && stack.items.length > 1) {
       const scaledW = stack.maxWidth * zoom;
       const scaledTotalH = stack.totalHeight * zoom;
@@ -5139,6 +5137,11 @@
     }
   }
 
+  function canPullToAdd(limits) {
+    const last = limits?.stack?.items.at(-1)?.page || getActivePage();
+    return last && !last.pdfId && !last.isPdfPage;
+  }
+
   function applyBoundedPanWithPullToAdd(rawPanX, rawPanY, source = 'pan') {
     const page = getActivePage();
     if (!isBoundedPage(page)) {
@@ -5153,7 +5156,7 @@
     const clampedX = clampViewportPan(rawPanX, limits.minPanY, state.zoom, page).panX;
 
     // En défilement vertical continu multi-pages : le "Tirer pour ajouter une page" se déclenche en bas de la DERNIÈRE page
-    if (rawPanY < limits.minPanY) {
+    if (rawPanY < limits.minPanY && canPullToAdd(limits)) {
       const rawExcess = limits.minPanY - rawPanY;
       const visualOffset = Math.min(GN_PULL_TO_ADD_MAX_VISUAL_PX, rawExcess * GN_PULL_TO_ADD_RUBBER_FACTOR);
       const percentage = rawExcess / GN_PULL_TO_ADD_THRESHOLD_PX;
@@ -5211,6 +5214,7 @@
       const pages = getActiveNotebookPages();
       const curIdx = pages.findIndex((p) => p.id === state.activePageId);
       if (action === 'add') {
+        if (!canPullToAdd(getBoundedVerticalScrollLimits(state.zoom, page))) return false;
         pta.isCommitting = true;
         Promise.resolve(paidAddPage({ fromPullToAdd: true })).catch(() => {}).finally(() => {
           state.pullToAdd.isCommitting = false;
@@ -5243,7 +5247,7 @@
     if (!rect || rect.width <= 0 || rect.height <= 0) return { panX, panY };
     const vw = rect.width;
     const vh = rect.height;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
 
     if (isBoundedPage(page)) {
       const b = getPageBounds(page);
@@ -5301,12 +5305,12 @@
     };
   }
 
-  function startPanInertiaLoop() {
-    if (panVelocitySamples.length < 2) return;
-    const first = panVelocitySamples[0];
-    const last = panVelocitySamples[panVelocitySamples.length - 1];
+  function createPanInertiaStep(samples) {
+    if (samples.length < 2) return;
+    const first = samples[0];
+    const last = samples[samples.length - 1];
     const dt = Math.max(1, last.t - first.t);
-    if (dt > 120) return;
+    if (dt > 120 || performance.now() - last.t > 100) return;
     let vx = (last.x - first.x) / dt;
     let vy = (last.y - first.y) / dt;
     const speed = Math.hypot(vx, vy);
@@ -5318,8 +5322,7 @@
       vy = (vy / speed) * maxSpeed;
     }
     let lastTick = performance.now();
-    const step = (now) => {
-      panInertiaFrame = null;
+    return (now) => {
       const tickTs = typeof now === 'number' ? now : performance.now();
       const frameDt = Math.max(4, Math.min(48, tickTs - lastTick));
       lastTick = tickTs;
@@ -5331,6 +5334,18 @@
       if (Math.hypot(dx, dy) < 0.15) {
         return;
       }
+      return { dx, dy };
+    };
+  }
+
+  function startPanInertiaLoop() {
+    const advance = createPanInertiaStep(panVelocitySamples);
+    if (!advance) return;
+    const step = (now) => {
+      panInertiaFrame = null;
+      const delta = advance(now);
+      if (!delta) return;
+      const { dx, dy } = delta;
       const nextPan = clampViewportPan(state.panX + dx, state.panY + dy, state.zoom, getActivePage());
       const moved = Math.hypot(nextPan.panX - state.panX, nextPan.panY - state.panY);
       state.panX = nextPan.panX;
@@ -5463,7 +5478,7 @@
     const pw = bounds.width;
     const ph = bounds.height;
     const availW = rect.width - 28;
-    const topSafe = state.splitView.open ? 16 : 58;
+    const topSafe = 58;
     const availH = rect.height - topSafe - 14;
     const targetZoom = isBoundedPage(page)
       ? Math.min(availW / pw, availH / ph)
@@ -34901,25 +34916,55 @@
     return { minX, maxX, spanW };
   }
 
+  const splitPanSamples = [];
+
+  function startSplitInertia(vp) {
+    const sv = state.splitView;
+    const advance = createPanInertiaStep(splitPanSamples);
+    const rect = vp.getBoundingClientRect();
+    const stack = getSplitPaneStack();
+    if (!advance || (stack && splitPageEdgeY(sv.panY, rect, sv.zoom, stack) !== sv.panY)) {
+      settleSplitPage(vp);
+      return;
+    }
+    const step = (now) => {
+      splitBounceFrame = null;
+      if (!sv.open || sv.isPanning) return;
+      const delta = advance(now);
+      if (!delta) return settleSplitPage(vp);
+      const current = getSplitPaneStack();
+      const y = sv.panY + delta.dy;
+      const nextY = current ? splitPageEdgeY(y, rect, sv.zoom, current) : y;
+      const moved = Math.hypot(delta.dx, nextY - sv.panY);
+      sv.panX += delta.dx;
+      sv.panY = nextY;
+      syncSplitPageFromViewport(rect);
+      renderSplitPane();
+      if (moved < 0.1) return settleSplitPage(vp);
+      splitBounceFrame = requestAnimationFrame(step);
+    };
+    splitBounceFrame = requestAnimationFrame(step);
+  }
+
   let splitBounceFrame = null;
   let splitBounceTimer = null;
 
   function stopSplitBounce() {
+    splitPanSamples.length = 0;
     clearTimeout(splitBounceTimer);
     if (splitBounceFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(splitBounceFrame);
     splitBounceFrame = null;
   }
 
-  function splitPageEdgeY(y, height, zoom, stack) {
-    const stackHeight = stack.totalHeight * zoom;
-    if (stackHeight <= height - 40) return (height - stackHeight - 8) / 2 - stack.minRelY * zoom;
-    return Math.max(height - stack.maxRelY * zoom - 24, Math.min(32 - stack.minRelY * zoom, y));
+  function splitPageEdgeY(y, rect, zoom, stack) {
+    const limits = getBoundedVerticalScrollLimits(zoom, stack.activeItem.page, rect, stack);
+    return limits ? Math.max(limits.minPanY, Math.min(limits.maxPanY, y)) : y;
   }
 
   function dragSplitPageY(rawY, rect) {
     const stack = getSplitPaneStack();
     if (!stack) return rawY;
-    const edge = splitPageEdgeY(rawY, rect.height, state.splitView.zoom, stack);
+    const edge = splitPageEdgeY(rawY, rect, state.splitView.zoom, stack);
     const excess = rawY - edge;
     return edge + Math.sign(excess) * Math.min(GN_PULL_TO_ADD_MAX_VISUAL_PX, Math.abs(excess) * GN_PULL_TO_ADD_RUBBER_FACTOR);
   }
@@ -34937,7 +34982,7 @@
     const zoom = Math.max(startZoom, fit);
     const x = sv.panX, y = sv.panY;
     const targetX = zoom > startZoom ? (rect.width - bounds.width * zoom) / 2 : x;
-    const targetY = splitPageEdgeY(y, rect.height, zoom, stack);
+    const targetY = splitPageEdgeY(y, rect, zoom, stack);
     if (targetY === y && startZoom === zoom) return;
     const start = performance.now();
     const frame = (now) => {
@@ -34997,7 +35042,7 @@
     state.splitView.zoom = targetZoom;
     const centeredLeft = Math.max(10, Math.round((rect.width - hb.spanW * targetZoom) * 0.5));
     state.splitView.panX = Math.round(centeredLeft - hb.minX * targetZoom);
-    state.splitView.panY = 16;
+    state.splitView.panY = isBoundedPage(page) ? 58 : 16;
     syncSplitViewUi();
     renderSplitPane();
   }
@@ -35124,7 +35169,6 @@
   function applySplitViewLayout() {
     const sv = state.splitView;
     const shell = document.getElementById('workspaceSplitShell');
-    document.getElementById('workspaceArea')?.classList.toggle('split-workspace', sv.open);
     shell?.classList.toggle('split-active', sv.open);
     shell?.classList.toggle('split-edit-right', sv.open && sv.editSide === 'right');
     setSplitLeftRatio(sv.ratio);
@@ -35210,7 +35254,8 @@
       }
     }
     const isDark = !pageItem.pdfId && (pageItem.paperTone === 'dark' || pageItem.paperTone === 'blueprint');
-    const cachedSurface = typeof ensureSplitOffscreenPageBitmap === 'function'
+    // Le PDF dispose déjà de son bitmap. Éviter de reconstruire le cache monopage à chaque passage entre deux feuilles.
+    const cachedSurface = !pageItem.pdfId && typeof ensureSplitOffscreenPageBitmap === 'function'
       ? ensureSplitOffscreenPageBitmap(pageItem, pw, ph, Math.max(1, dpr * zoom), isDark)
       : null;
 
@@ -35318,6 +35363,11 @@
     }
 
     const stack = getSplitPaneStack(page);
+    // Précharger uniquement les deux voisins avant leur entrée dans le volet.
+    for (const i of [stack.activeIdx - 1, stack.activeIdx + 1]) {
+      const neighbor = stack.items[i]?.page;
+      if (page.pdfId && neighbor?.pdfId === page.pdfId) ensurePdfPageRendered(neighbor, 0, true);
+    }
     const top = -sv.panY / z;
     const bottom = (rect.height - sv.panY) / z;
     for (const { page: itemPage, index, width, height, relX, relY } of stack.items) {
@@ -36252,6 +36302,7 @@
         }
         state.splitView.isPanning = true;
         splitPanPointerId = e.pointerId;
+        recordPanVelocitySample(e.clientX, e.clientY, performance.now(), splitPanSamples);
         state.splitView.panStartScreen = { x: e.clientX, y: e.clientY };
         state.splitView.panStartOffset = { x: state.splitView.panX, y: state.splitView.panY };
         try { if (typeof e.pointerId === 'number') vp.setPointerCapture(e.pointerId); } catch (_) {}
@@ -36280,6 +36331,7 @@
         }
         if (!state.splitView.isPanning) return;
         if (splitPanPointerId !== null && e.pointerId !== undefined && e.pointerId !== splitPanPointerId) return;
+        recordPanVelocitySample(e.clientX, e.clientY, performance.now(), splitPanSamples);
         state.splitView.panX = state.splitView.panStartOffset.x + (e.clientX - state.splitView.panStartScreen.x);
         const rect = vp.getBoundingClientRect();
         state.splitView.panY = dragSplitPageY(state.splitView.panStartOffset.y + e.clientY - state.splitView.panStartScreen.y, rect);
@@ -36313,7 +36365,8 @@
         }
         if (!state.splitView.isPanning) return;
         state.splitView.isPanning = false;
-        settleSplitPage(vp);
+        if (e.type === 'pointerup') startSplitInertia(vp);
+        else settleSplitPage(vp);
         splitPanPointerId = null;
         try { if (typeof e.pointerId === 'number') vp.releasePointerCapture(e.pointerId); } catch (_) {}
       };

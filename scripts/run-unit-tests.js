@@ -3621,6 +3621,30 @@ async function runTests() {
       assert.equal(st.splitView.pageId, right.firstPage.id);
       assert.ok(Math.abs(st.splitView.panY - 16) < 1);
 
+      leftNext.isPdfPage = true;
+      for (let i = 0; i < 15; i++) wheel('canvasViewport', 128);
+      assert.equal(st.pullToAdd.active, false, 'Aucun ajout en bas du PDF');
+      assert.equal(st.pagesByNotebook.get(left.notebook.id).length, 2);
+      leftNext.isPdfPage = false;
+      wheel('canvasViewport', 80);
+      assert.equal(st.pullToAdd.active, true, 'Ajout toujours disponible sur papier');
+      wheel('canvasViewport', -128);
+
+      const touch = (type, clientY) => element('splitViewport').dispatchEvent({
+        type, pointerId: 55, pointerType: 'touch', clientX: 120, clientY
+      });
+      touch('pointerdown', 320);
+      touch('pointermove', 220);
+      const releaseY = st.splitView.panY;
+      touch('pointerup', 220);
+      await new Promise(resolve => setTimeout(resolve, 35));
+      assert.ok(st.splitView.panY < releaseY, 'Le mouvement continue après le relâchement');
+      touch('pointerdown', 220);
+      const stoppedY = st.splitView.panY;
+      await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(st.splitView.panY, stoppedY, 'Un nouvel appui arrête le défilement');
+      touch('pointercancel', 220);
+
       api.swapSplitViewPanes({ silent: true });
       assert.equal(element('splitPrimaryNbTriggerLabel').textContent, left.notebook.title);
       assert.equal(element('splitNbTriggerLabel').textContent, right.notebook.title);
